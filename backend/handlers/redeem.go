@@ -29,7 +29,7 @@ func (h *RedeemHandler) Scan(c *gin.Context) {
 		return
 	}
 
-	targetUserID, err := services.ValidateActivityQR(req.QRToken, config.C.JWTSecret)
+	targetUserID, err := services.ValidateActivityQR(req.QRToken, config.C.QRSecret)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired QR code"})
 		return
@@ -43,7 +43,7 @@ func (h *RedeemHandler) Scan(c *gin.Context) {
 
 	var user models.User
 	if err := h.DB.First(&user, targetUserID).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "user not found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 
@@ -88,7 +88,10 @@ func (h *RedeemHandler) Scan(c *gin.Context) {
 	}
 
 	// Reload user for updated points balance
-	h.DB.First(&user, targetUserID)
+	if err := h.DB.First(&user, targetUserID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reload user"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"ok":              true,

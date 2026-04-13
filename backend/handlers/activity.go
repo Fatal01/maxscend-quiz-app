@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"quiz-app/config"
 	"quiz-app/models"
 	"quiz-app/services"
@@ -20,6 +22,8 @@ type activityScanRequest struct {
 	ActivityID uint   `json:"activity_id" binding:"required"`
 }
 
+var errActivityLimitExceeded = errors.New("activity points limit exceeded")
+
 func (h *ActivityHandler) Scan(c *gin.Context) {
 	var req activityScanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -27,7 +31,7 @@ func (h *ActivityHandler) Scan(c *gin.Context) {
 		return
 	}
 
-	targetUserID, err := services.ValidateActivityQR(req.QRToken, config.C.JWTSecret)
+	targetUserID, err := services.ValidateActivityQR(req.QRToken, config.C.QRSecret)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired QR code"})
 		return
@@ -48,26 +52,41 @@ func (h *ActivityHandler) Scan(c *gin.Context) {
 		}
 	}
 
-	// Sum existing activity points for this user
-	var currentTotal int
-	h.DB.Raw(
-		"SELECT COALESCE(SUM(points), 0) FROM redemptions WHERE user_id = ? AND type = 'activity' AND status = 'success' AND deleted_at IS NULL",
-		targetUserID,
-	).Scan(&currentTotal)
+	// Atomic: lock user row, check limit, insert redemption
+	activityID := req.ActivityID
+	txErr := h.DB.Transaction(func(tx *gorm.DB) error {
+		// Pessimistic lock serializes concurrent scans for the same user
+		var u models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&u, targetUserID).Error; err != nil {
+			return err
+		}
 
-	if currentTotal+activity.PointsReward > limit {
+		var currentTotal int
+		if err := tx.Raw(
+			"SELECT COALESCE(SUM(points), 0) FROM redemptions WHERE user_id = ? AND type = 'activity' AND status = 'success' AND deleted_at IS NULL",
+			targetUserID,
+		).Scan(&currentTotal).Error; err != nil {
+			return err
+		}
+
+		if currentTotal+activity.PointsReward > limit {
+			return errActivityLimitExceeded
+		}
+
+		return tx.Create(&models.Redemption{
+			UserID:     targetUserID,
+			Type:       "activity",
+			Points:     activity.PointsReward,
+			ActivityID: &activityID,
+			Status:     "success",
+		}).Error
+	})
+
+	if errors.Is(txErr, errActivityLimitExceeded) {
 		c.JSON(http.StatusConflict, gin.H{"error": "activity points limit exceeded"})
 		return
 	}
-
-	redemption := models.Redemption{
-		UserID:     targetUserID,
-		Type:       "activity",
-		Points:     activity.PointsReward,
-		ActivityID: &req.ActivityID,
-		Status:     "success",
-	}
-	if err := h.DB.Create(&redemption).Error; err != nil {
+	if txErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to record activity points"})
 		return
 	}
@@ -78,7 +97,10 @@ func (h *ActivityHandler) Scan(c *gin.Context) {
 	}
 
 	var user models.User
-	h.DB.First(&user, targetUserID)
+	if err := h.DB.First(&user, targetUserID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reload user"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"ok":             true,
