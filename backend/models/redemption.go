@@ -7,8 +7,8 @@ type Redemption struct {
 	UserID     uint      `gorm:"not null;index"`
 	Type       string    `gorm:"not null"` // quiz / activity / redeem / initial
 	Points     int       `gorm:"not null"` // positive=credit, negative=debit
-	ProductID  *uint
-	ActivityID *uint
+	ProductID  *uint `gorm:"index"`
+	ActivityID *uint `gorm:"index"`
 	Status     string `gorm:"not null;default:'success'"` // success / refunded / failed
 	Note       string
 	User       User      `gorm:"foreignKey:UserID"`
