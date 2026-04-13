@@ -19,25 +19,29 @@ const qrTTL = 5 * time.Minute
 func GenerateActivityQR(userID uint, secret string) string {
 	payload := fmt.Sprintf("%d:%d", userID, time.Now().Unix())
 	sig := qrHMAC(payload, secret)
-	return base64.URLEncoding.EncodeToString([]byte(payload)) + "." +
-		base64.URLEncoding.EncodeToString(sig)
+	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." +
+		base64.RawURLEncoding.EncodeToString(sig)
 }
 
 // ValidateActivityQR parses and verifies a QR token, returning the userID.
 // Returns an error if the signature is invalid or the token has expired.
 func ValidateActivityQR(token string, secret string) (uint, error) {
+	if secret == "" {
+		return 0, errors.New("server misconfiguration: empty QR secret")
+	}
+
 	parts := strings.SplitN(token, ".", 2)
 	if len(parts) != 2 {
 		return 0, errors.New("invalid token format")
 	}
 
-	payloadBytes, err := base64.URLEncoding.DecodeString(parts[0])
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return 0, errors.New("invalid token encoding")
+		return 0, errors.New("invalid token payload encoding")
 	}
-	sigBytes, err := base64.URLEncoding.DecodeString(parts[1])
+	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return 0, errors.New("invalid token encoding")
+		return 0, errors.New("invalid token signature encoding")
 	}
 
 	payload := string(payloadBytes)

@@ -41,7 +41,7 @@ func TestValidateActivityQR_Tampered(t *testing.T) {
 	token := services.GenerateActivityQR(1, "secret")
 	// Flip a character in the payload part
 	parts := strings.SplitN(token, ".", 2)
-	tampered := parts[0][:len(parts[0])-1] + "X" + "." + parts[1]
+	tampered := parts[0][:4] + "AAAA" + parts[0][8:] + "." + parts[1]
 	_, err := services.ValidateActivityQR(tampered, "secret")
 	if err == nil {
 		t.Fatal("expected error for tampered token, got nil")
