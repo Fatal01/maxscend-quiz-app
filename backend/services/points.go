@@ -7,6 +7,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// quizCount is the number of quiz levels. All must score 100 to earn the bonus.
+const quizCount = 5
+
 type pointSum struct {
 	Type  string
 	Total int
@@ -50,6 +53,7 @@ func syncUserPoints(tx *gorm.DB, userID uint) error {
 
 // SyncUserPointsTx re-aggregates a user's points from the Redemption ledger
 // inside its own transaction. Call this after every point-changing operation.
+// db must be the root *gorm.DB, not a transaction handle.
 func SyncUserPointsTx(db *gorm.DB, userID uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		return syncUserPoints(tx, userID)
@@ -70,16 +74,19 @@ func CheckAndGrantQuizBonus(db *gorm.DB, userID uint) error {
 
 		// Check all 5 quizzes passed with score = 100
 		var passCount int64
-		if err := tx.Model(&models.Score{}).
-			Where("user_id = ? AND score = 100 AND quiz_index IN (1,2,3,4,5)", userID).
-			Count(&passCount).Error; err != nil {
+		if err := tx.Raw(
+			"SELECT COUNT(DISTINCT quiz_index) FROM scores WHERE user_id = ? AND score = 100 AND quiz_index IN (1,2,3,4,5) AND deleted_at IS NULL",
+			userID,
+		).Scan(&passCount).Error; err != nil {
 			return err
 		}
-		if passCount < 5 {
+		if passCount < quizCount {
 			return nil // not all quizzes passed yet
 		}
 
 		// Idempotency check: bonus already granted?
+		// type='quiz' Redemptions are only ever created by this function,
+		// so this check reliably identifies a prior bonus grant.
 		var existing int64
 		if err := tx.Model(&models.Redemption{}).
 			Where("user_id = ? AND type = ? AND status = ?", userID, "quiz", "success").
