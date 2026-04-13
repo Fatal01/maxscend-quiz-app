@@ -2,3 +2,7 @@ uploads/*
 !uploads/.gitkeep
 .env
 backend/quiz-app
+.claude/
+.DS_Store
+*.swp
+.idea/

@@ -4,7 +4,7 @@ WORKDIR /build
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ .
-RUN CGO_ENABLED=0 GOOS=linux go build -o quiz-app .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o quiz-app .
 
 # Run stage
 FROM alpine:3.19
